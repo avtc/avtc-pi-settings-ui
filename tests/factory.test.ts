@@ -807,6 +807,61 @@ describe("storage-levels model", () => {
       expect(h.getSettings().count).toBe(9);
     });
 
+    it("{level:'project'} into a project without a settings file: the other settings keep following global", () => {
+      const gFile = join(tmp, "g.json");
+      const pFile = join(tmp, "p.json");
+      writeFileSync(gFile, JSON.stringify({ mode: "b" }));
+      const h = createSettingsExtension(schemaFor(gFile, pFile), {});
+      h.loadSettingsIntoMemory(tmp, NO_GLOBAL_DIR);
+      h.updateSetting("count", "9", { level: "project" });
+      // the project file holds the one key — no default for `mode` that would shadow global's
+      expect(JSON.parse(readFileSync(pFile, "utf-8"))).toEqual({ count: 9 });
+      expect(h.getSettings()).toEqual({ count: 9, mode: "b" });
+
+      // the next session reads count from the project and mode from global …
+      const next = createSettingsExtension(schemaFor(gFile, pFile), {});
+      next.loadSettingsIntoMemory(tmp, NO_GLOBAL_DIR);
+      expect(next.getSettings()).toEqual({ count: 9, mode: "b" });
+
+      // … and keeps following a later change of the global default
+      writeFileSync(gFile, JSON.stringify({ mode: "a", count: 100 }));
+      const later = createSettingsExtension(schemaFor(gFile, pFile), {});
+      later.loadSettingsIntoMemory(tmp, NO_GLOBAL_DIR);
+      expect(later.getSettings()).toEqual({ count: 9, mode: "a" });
+    });
+
+    it("{level:'project'} leaves the file's other keys as they are, also ones the schema does not know", () => {
+      const gFile = join(tmp, "g.json");
+      const pFile = join(tmp, "p.json");
+      writeFileSync(pFile, JSON.stringify({ mode: "b", legacyKey: "kept" }));
+      const h = createSettingsExtension(schemaFor(gFile, pFile), {});
+      h.loadSettingsIntoMemory(tmp, NO_GLOBAL_DIR);
+      h.updateSetting("count", "9", { level: "project" });
+      expect(JSON.parse(readFileSync(pFile, "utf-8"))).toEqual({ mode: "b", legacyKey: "kept", count: 9 });
+    });
+
+    it("{level:'project'} writes the value the clamp left in the buffer", () => {
+      const gFile = join(tmp, "g.json");
+      const pFile = join(tmp, "p.json");
+      const h = createSettingsExtension(schemaFor(gFile, pFile), {
+        clampFn: (result) => {
+          if ((result.count as number) > 50) result.count = 50;
+        },
+      });
+      h.loadSettingsIntoMemory(tmp, NO_GLOBAL_DIR);
+      h.updateSetting("count", "70", { level: "project" });
+      expect(h.getSettings().count).toBe(50);
+      expect(JSON.parse(readFileSync(pFile, "utf-8"))).toEqual({ count: 50 });
+    });
+
+    it("{level:'project'} on a project-only handle still rewrites its one file with every setting", () => {
+      const pFile = join(tmp, "p.json");
+      const h = createSettingsExtension(schemaFor(join(tmp, "g.json"), pFile), { storageLevels: ["project"] });
+      h.loadSettingsIntoMemory(tmp, NO_GLOBAL_DIR);
+      h.updateSetting("count", "9", { level: "project" });
+      expect(JSON.parse(readFileSync(pFile, "utf-8"))).toEqual({ count: 9, mode: "a" });
+    });
+
     it("{level:'global'} writes only that key to the global file", () => {
       const gFile = join(tmp, "g.json");
       const pFile = join(tmp, "p.json");

@@ -116,9 +116,9 @@ export function createSettingsExtension<S extends object = Record<string, unknow
   }
 
   /**
-   * Read-modify-write a single key into a file: read the fresh file, set the key, normalize +
-   * clamp the whole record, full-rewrite atomically. Used by both stateless no-level writes and
-   * explicit project/global surgical writes.
+   * Read-modify-write a single key into the one file of a stateless handle: read the fresh file,
+   * set the key, normalize + clamp the whole record, full-rewrite atomically. The file is the only
+   * source of that handle's settings, so writing every setting loses nothing.
    */
   function writeKeyToFile(path: string, canonicalKey: string, resolvedValue: unknown): void {
     const existing = readJsonFile(path) ?? {};
@@ -126,6 +126,17 @@ export function createSettingsExtension<S extends object = Record<string, unknow
     const normalized = normalizeFromSchema(existing, schema);
     clampSettings(normalized, clampFn);
     atomicWriteJson(path, normalized);
+  }
+
+  /**
+   * Set one key in a file that is one of several layers, leaving every other key of the file as
+   * it is. A key the file does not hold stays absent, so the layer below keeps deciding it: a
+   * project file that gains one key does not start overriding the global values of the others.
+   */
+  function writeOnlyKeyToFile(path: string, canonicalKey: string, value: unknown): void {
+    const existing = readJsonFile(path) ?? {};
+    existing[canonicalKey] = value;
+    atomicWriteJson(path, existing);
   }
 
   function updateSetting(
@@ -151,11 +162,15 @@ export function createSettingsExtension<S extends object = Record<string, unknow
     }
 
     if (level === "project" || level === "global") {
-      // Explicit surgical one-key write to that file (preserves other keys), + sync the buffer in
-      // buffer mode so a subsequent getSettings() reflects it.
       const path = level === "global" ? schema.globalPath(globalDir) : schema.projectPath(cwd);
-      writeKeyToFile(path, canonicalKey, resolved.value);
-      if (!singleFileLevel) applyToBuffer(canonicalKey, resolved.value);
+      if (singleFileLevel) {
+        writeKeyToFile(path, canonicalKey, resolved.value);
+        return;
+      }
+      // Buffer mode: sync the buffer so a subsequent getSettings() reflects the change, then write
+      // that one key (as the buffer holds it after the clamp) and nothing else to the file.
+      applyToBuffer(canonicalKey, resolved.value);
+      writeOnlyKeyToFile(path, canonicalKey, settings[canonicalKey]);
       return;
     }
 
