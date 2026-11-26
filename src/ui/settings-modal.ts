@@ -286,7 +286,9 @@ export class SettingsTabsModal implements Component {
 
     let lines: string[];
     try {
-      lines = this.container.render(safeWidth);
+      // pi-tui 1.6.0+ hands out the same cached array while the container's children are unchanged,
+      // so the lines added below go into a copy, never into the container's own array.
+      lines = [...this.container.render(safeWidth)];
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return [this.theme.fg("error", `Settings render error: ${message}`)];

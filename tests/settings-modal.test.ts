@@ -588,6 +588,43 @@ describe("SettingsTabsModal — top filter field + Tab/Shift+Tab nav", () => {
     });
   });
 
+  describe("container lines under the pi-tui 1.6.0+ cache", () => {
+    test("the modal adds its own lines to a copy and leaves the container's cached lines as they are", () => {
+      const modal = new SettingsTabsModal(
+        {
+          title: "Settings",
+          buildTabs: buildTwoTabs,
+          onChange: () => {},
+          onClose: () => {},
+          enableSearch: false,
+          getDescription: () => "the-description",
+        },
+        stubTheme,
+        { terminal: { rows: 30 } },
+      );
+      // pi-tui 1.6.0+ Container.render() hands out the SAME array while its children are unchanged.
+      // Stand in for that contract: the first render is kept and returned by every later one.
+      const container = (modal as unknown as { container: { render(width: number): string[] } }).container;
+      const renderContainer = container.render.bind(container);
+      let cached: string[] | undefined;
+      container.render = (width: number): string[] => {
+        cached ??= [...renderContainer(width)];
+        return cached;
+      };
+
+      const containerLines = [...container.render(70)];
+      const first = modal.render(70);
+      const second = modal.render(70);
+
+      // The container keeps handing out its own lines, untouched.
+      expect(container.render(70)).toEqual(containerLines);
+      // A frame carries one description and one padding block, however many times it is drawn.
+      expect(second).toEqual(first);
+      expect(first.filter((line) => line.includes("the-description"))).toHaveLength(1);
+      expect(first.join("\n")).toContain("Esc to save for session and close");
+    });
+  });
+
   describe("dropdown height consistency (no jump on open)", () => {
     /** A model-like setting with MANY presets: the dropdown needs more rows than the 2-item list
      *  reserves, which is exactly the case that used to grow the modal when the picker opened. */
